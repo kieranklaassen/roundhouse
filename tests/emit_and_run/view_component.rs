@@ -85,3 +85,29 @@ fn a_slot_class_naming_no_class_is_reported() {
         .emit(roundhouse::project::BuildTarget::Ruby);
     assert!(errors.iter().any(|e| e.contains("names no class of the program's")), "{errors:#?}");
 }
+
+/// A slot's class looked up as Ruby looks it up: a constant through the component's namespace first (the nested
+/// `LabelComponent`), a parenthesized one as the class it wraps, a leading `::` at the top level alone, a constant
+/// holding a class as that class, and a String through the component's ancestors (`ParentComponent::Tag`), as the
+/// gem's `const_get` reads it.
+#[test]
+fn a_slot_class_resolves_as_ruby_resolves_the_constant() {
+    let Some(app) = app() else { return };
+    let run = app
+        .write("app/components/label_component.rb", LABEL)
+        .write(
+            "app/components/parent_component.rb",
+            "class ParentComponent < ViewComponent::Base\n  class Tag < ViewComponent::Base\n    def call\n      content_tag(:s, \"tag\")\n    end\n  end\nend\n",
+        )
+        .write(
+            "app/components/box_component.rb",
+            "class BoxComponent < ParentComponent\n  class LabelComponent < ViewComponent::Base\n    def initialize(text:)\n      @text = text\n    end\n\n    def call\n      content_tag(:i, @text)\n    end\n  end\n\n  TOP = ::LabelComponent\n\n  renders_one :near, LabelComponent\n  renders_one :wrapped, (LabelComponent)\n  renders_one :far, \"::LabelComponent\"\n  renders_one :aliased, TOP\n  renders_one :tag, \"Tag\"\n\n  def call\n    safe_join([near, wrapped, far, aliased, tag], \"|\")\n  end\nend\n",
+        )
+        .run_ruby(
+            "view = ActionView::Base.new\nputs BoxComponent.new.render_in(view) { |c| c.with_near(text: \"n\"); c.with_wrapped(text: \"w\"); c.with_far(text: \"f\"); c.with_aliased(text: \"a\"); c.with_tag; nil }\n",
+        );
+    let unknown: Vec<_> = run.errors.iter().filter(|e| !KNOWN_GAPS.iter().any(|gap| e.contains(gap))).collect();
+    assert!(unknown.is_empty(), "{unknown:#?}");
+    assert!(run.program_succeeded(), "{}\n{}", run.stdout, run.stderr);
+    assert_eq!(run.stdout.trim(), "<i>n</i>|<i>w</i>|<b>f</b>|<b>a</b>|<s>tag</s>");
+}
