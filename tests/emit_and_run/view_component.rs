@@ -76,14 +76,17 @@ fn a_slot_class_named_by_a_string_renders_on_ruby() {
     assert_eq!(run.stdout.trim(), "<b>hi</b>|<b>a</b>|<b>b</b>");
 }
 
-/// A slot's class callable that names no class of the program's has no `new` to write: reported, not left to raise.
+/// A slot's class callable that names no class of the program's is left to the gem's own lookup, which raises
+/// NameError as Rails does, not reported as unsupported.
 #[test]
-fn a_slot_class_naming_no_class_is_reported() {
+fn a_slot_class_naming_no_class_is_left_to_the_gem() {
     let Some(app) = app() else { return };
-    let (_, errors) = app
+    let run = app
         .write("app/components/box_component.rb", "class BoxComponent < ViewComponent::Base\n  renders_one :label, \"NoSuchComponent\"\nend\n")
-        .emit(roundhouse::project::BuildTarget::Ruby);
-    assert!(errors.iter().any(|e| e.contains("names no class of the program's")), "{errors:#?}");
+        .run_ruby("view = ActionView::Base.new\nbegin\n  BoxComponent.new.render_in(view) { |c| c.with_label; nil }\nrescue NameError => e\n  puts e.class\nend\n");
+    assert!(!run.errors.iter().any(|e| e.contains("slot's class callable")), "{:#?}", run.errors);
+    assert!(run.program_succeeded(), "{}\n{}", run.stdout, run.stderr);
+    assert_eq!(run.stdout.trim(), "NameError");
 }
 
 /// A slot's class looked up as Ruby looks it up: a constant through the component's namespace first (the nested
