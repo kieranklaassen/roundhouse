@@ -1595,8 +1595,13 @@ fn view_component_slots<V: crate::vfs::Vfs + ?Sized>(app: &mut App, vfs: &V, pat
                     }
                     if arg.as_constant_read_node().is_some() || arg.as_constant_path_node().is_some() {
                         Some((String::from_utf8_lossy(arg.location().as_slice()).into_owned(), false))
+                    } else if let Some(s) = arg.as_string_node() {
+                        Some((String::from_utf8_lossy(s.unescaped()).into_owned(), true))
+                    } else if arg.as_lambda_node().is_some() {
+                        None
                     } else {
-                        arg.as_string_node().map(|s| (String::from_utf8_lossy(s.unescaped()).into_owned(), true))
+                        // (a class or name computed as it runs: no name here, so the gem's own lookup builds it)
+                        Some((String::new(), false))
                     }
                 });
                 if let Some(expr) = replayed {
@@ -1666,10 +1671,10 @@ fn view_component_slots<V: crate::vfs::Vfs + ?Sized>(app: &mut App, vfs: &V, pat
         // Not resolved here where Ruby's lookup is the answer: a relative String is the gem's `const_get` on the
         // receiver's class, by a literal name an analysis resolves per class (a subclass's own constant answers it
         // there); a constant is the one class of the program's its name can only mean, or else the gem's own lookup.
-        let body = if *by_string && !named.starts_with("::") {
+        let body = if *by_string && !named.is_empty() && !named.starts_with("::") {
             format!("self.class.const_get({named:?}).new(*args, **kwargs)")
         } else {
-            match sole_component_class(app, named) {
+            match sole_component_class(app, named, *by_string) {
                 Some(full) if initialize_below_component_base(app, &full) => format!("::{full}.new(*args, **kwargs)"),
                 _ => format!("__vc_slot_component_dynamic(:{name}, *args, **kwargs)"),
             }
@@ -1739,12 +1744,36 @@ fn view_component_slots<V: crate::vfs::Vfs + ?Sized>(app: &mut App, vfs: &V, pat
 /// The one class of the program's a constant callable can name, or None. Ruby reads the name through the declaration's
 /// lexical scopes, the class's ancestors and their mixins, and constants holding classes; rather than follow all of
 /// that, a name is taken only where a single class of the program's ends in it and no constant of that leaf exists.
-fn sole_component_class(app: &App, named: &str) -> Option<String> {
+fn sole_component_class(app: &App, named: &str, by_string: bool) -> Option<String> {
     let absolute = named.trim_start().starts_with("::");
-    let named: String = named.split("::").map(str::trim).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("::");
-    let leaf = named.rsplit("::").next()?;
-    if named.is_empty() || app.library_classes.iter().any(|c| c.constants.iter().any(|(n, _)| n.as_str() == leaf)) {
+    let segments: Vec<&str> = named.trim_start().trim_start_matches("::").split("::").collect();
+    // Not trimmed for a String: `"::Ui:: Link"` is a NameError in Ruby, which only the gem's lookup keeps.
+    if segments.iter().any(|s| s.trim().is_empty() || (by_string && s.trim() != *s)) {
         return None;
+    }
+    let segments: Vec<&str> = segments.into_iter().map(str::trim).collect();
+    let named = segments.join("::");
+    // Not only the leaf: a prefix that is an alias, or a namespace name two modules share, can be resolved by Ruby
+    // through a namespace (or its ancestors) other than the one whose class the suffix matches.
+    for (i, seg) in segments.iter().enumerate() {
+        if app.library_classes.iter().any(|c| c.constants.iter().any(|(n, _)| n.as_str() == *seg)) {
+            return None;
+        }
+        if i + 1 < segments.len() {
+            // (a namespace only its classes' names open, `module Catalog` around `Catalog::Label`, counts too)
+            let mut owners: Vec<&str> = app
+                .library_classes
+                .iter()
+                .map(|c| c.name.0.as_str())
+                .flat_map(|n| n.match_indices("::").map(move |(at, _)| &n[..at]).chain(std::iter::once(n)))
+                .filter(|n| n.rsplit("::").next() == Some(*seg))
+                .collect();
+            owners.sort_unstable();
+            owners.dedup();
+            if owners.len() > 1 {
+                return None;
+            }
+        }
     }
     let suffix = format!("::{named}");
     let mut found: Vec<&str> = app

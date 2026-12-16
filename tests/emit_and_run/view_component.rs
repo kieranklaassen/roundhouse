@@ -89,6 +89,35 @@ fn a_slot_class_naming_no_class_is_left_to_the_gem() {
     assert_eq!(run.stdout.trim(), "NameError");
 }
 
+/// A slot's class the hook cannot pin to one class is built by the gem's own lookup: a name computed as it runs, a
+/// namespace (`Catalog`) Ruby resolves to the component's own class inheriting `Label` rather than the top-level
+/// `Catalog::Label`, and a String Ruby rejects for its spacing.
+#[test]
+fn a_slot_class_the_hook_cannot_pin_is_left_to_the_gem() {
+    let Some(app) = app() else { return };
+    let run = app
+        .write("app/components/label_component.rb", LABEL)
+        .write(
+            "app/components/catalog.rb",
+            "module Catalog\n  class Label < ViewComponent::Base\n    def initialize\n      super\n    end\n\n    def call\n      content_tag(:u, \"top\")\n    end\n  end\nend\n",
+        )
+        .write(
+            "app/components/shelf.rb",
+            "class Shelf < ViewComponent::Base\n  class Label < ViewComponent::Base\n    def call\n      content_tag(:em, \"shelf\")\n    end\n  end\nend\n",
+        )
+        .write(
+            "app/components/box_component.rb",
+            "class BoxComponent < ViewComponent::Base\n  class Catalog < Shelf\n  end\n\n  renders_one :computed, \"Label#{:Component}\"\n  renders_one :cat, Catalog::Label\n  renders_one :spaced, \"::LabelComponent \"\n\n  def call\n    safe_join([computed, cat, spaced].compact, \"|\")\n  end\nend\n",
+        )
+        .run_ruby(
+            "view = ActionView::Base.new\nputs BoxComponent.new.render_in(view) { |c| c.with_computed(text: \"c\"); c.with_cat; nil }\nbegin\n  BoxComponent.new.render_in(view) { |c| c.with_spaced(text: \"s\"); nil }\nrescue NameError => e\n  puts e.class\nend\n",
+        );
+    let unknown: Vec<_> = run.errors.iter().filter(|e| !KNOWN_GAPS.iter().any(|gap| e.contains(gap))).collect();
+    assert!(unknown.is_empty(), "{unknown:#?}");
+    assert!(run.program_succeeded(), "{}\n{}", run.stdout, run.stderr);
+    assert_eq!(run.stdout.trim(), "<b>c</b>|<em>shelf</em>\nNameError");
+}
+
 /// A slot's class looked up as Ruby looks it up: a constant through the component's namespace first (the nested
 /// `LabelComponent`), a parenthesized one as the class it wraps, a leading `::` at the top level alone, a constant
 /// holding a class as that class, and a String through the component's ancestors (`ParentComponent::Tag`), as the
