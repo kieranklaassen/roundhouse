@@ -91,7 +91,7 @@ fn a_slot_class_naming_no_class_is_left_to_the_gem() {
 
 /// A slot's class the hook cannot pin to one class is built by the gem's own lookup: a name computed as it runs, a
 /// namespace (`Catalog`) Ruby resolves to the component's own class inheriting `Label` rather than the top-level
-/// `Catalog::Label`, and a String Ruby rejects for its spacing.
+/// `Catalog::Label`, and a String Ruby rejects for its spacing or a doubled leading `::`.
 #[test]
 fn a_slot_class_the_hook_cannot_pin_is_left_to_the_gem() {
     let Some(app) = app() else { return };
@@ -107,15 +107,15 @@ fn a_slot_class_the_hook_cannot_pin_is_left_to_the_gem() {
         )
         .write(
             "app/components/box_component.rb",
-            "class BoxComponent < ViewComponent::Base\n  class Catalog < Shelf\n  end\n\n  renders_one :computed, \"Label#{:Component}\"\n  renders_one :cat, Catalog::Label\n  renders_one :spaced, \"::LabelComponent \"\n\n  def call\n    safe_join([computed, cat, spaced].compact, \"|\")\n  end\nend\n",
+            "class BoxComponent < ViewComponent::Base\n  class Catalog < Shelf\n  end\n\n  renders_one :computed, \"Label#{:Component}\"\n  renders_one :cat, Catalog::Label\n  renders_one :spaced, \"::LabelComponent \"\n  renders_one :doubled, \"::::LabelComponent\"\n\n  def call\n    safe_join([computed, cat, spaced].compact, \"|\")\n  end\nend\n",
         )
         .run_ruby(
-            "view = ActionView::Base.new\nputs BoxComponent.new.render_in(view) { |c| c.with_computed(text: \"c\"); c.with_cat; nil }\nbegin\n  BoxComponent.new.render_in(view) { |c| c.with_spaced(text: \"s\"); nil }\nrescue NameError => e\n  puts e.class\nend\n",
+            "view = ActionView::Base.new\nputs BoxComponent.new.render_in(view) { |c| c.with_computed(text: \"c\"); c.with_cat; nil }\n%i[with_spaced with_doubled].each do |slot|\n  begin\n    BoxComponent.new.render_in(view) { |c| c.public_send(slot, text: \"s\"); nil }\n  rescue NameError => e\n    puts e.class\n  end\nend\n",
         );
     let unknown: Vec<_> = run.errors.iter().filter(|e| !KNOWN_GAPS.iter().any(|gap| e.contains(gap))).collect();
     assert!(unknown.is_empty(), "{unknown:#?}");
     assert!(run.program_succeeded(), "{}\n{}", run.stdout, run.stderr);
-    assert_eq!(run.stdout.trim(), "<b>c</b>|<em>shelf</em>\nNameError");
+    assert_eq!(run.stdout.trim(), "<b>c</b>|<em>shelf</em>\nNameError\nNameError");
 }
 
 /// A slot's class looked up as Ruby looks it up: a constant through the component's namespace first (the nested

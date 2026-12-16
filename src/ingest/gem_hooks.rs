@@ -1746,7 +1746,7 @@ fn view_component_slots<V: crate::vfs::Vfs + ?Sized>(app: &mut App, vfs: &V, pat
 /// that, a name is taken only where a single class of the program's ends in it and no constant of that leaf exists.
 fn sole_component_class(app: &App, named: &str, by_string: bool) -> Option<String> {
     let absolute = named.trim_start().starts_with("::");
-    let segments: Vec<&str> = named.trim_start().trim_start_matches("::").split("::").collect();
+    let segments: Vec<&str> = { let t = named.trim_start(); t.strip_prefix("::").unwrap_or(t) }.split("::").collect();
     // Not trimmed for a String: `"::Ui:: Link"` is a NameError in Ruby, which only the gem's lookup keeps.
     if segments.iter().any(|s| s.trim().is_empty() || (by_string && s.trim() != *s)) {
         return None;
