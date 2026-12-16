@@ -1676,7 +1676,11 @@ fn view_component_slots<V: crate::vfs::Vfs + ?Sized>(app: &mut App, vfs: &V, pat
         };
         // A class no `initialize` of the program's answers below the gem's: its `new` is the gem's lookup, which a
         // keyword call written against it cannot be checked by, so the slot builds it as the gem does.
-        let body = if initialize_below_component_base(app, resolved.trim_start_matches("::")) {
+        // A relative String as the gem reads it, on the receiver's class (a subclass's own constant of the name
+        // answers it there), by a literal name an analysis resolves per class, not one read out of the slot table.
+        let body = if *by_string && !named.starts_with("::") {
+            format!("self.class.const_get({named:?}).new(*args, **kwargs)")
+        } else if initialize_below_component_base(app, resolved.trim_start_matches("::")) {
             format!("{resolved}.new(*args, **kwargs)")
         } else {
             format!("__vc_slot_component_dynamic(:{name}, *args, **kwargs)")

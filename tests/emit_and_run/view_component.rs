@@ -111,3 +111,27 @@ fn a_slot_class_resolves_as_ruby_resolves_the_constant() {
     assert!(run.program_succeeded(), "{}\n{}", run.stdout, run.stderr);
     assert_eq!(run.stdout.trim(), "<i>n</i>|<i>w</i>|<b>f</b>|<b>a</b>|<s>tag</s>");
 }
+
+/// A String slot a subclass inherits reads the name on the subclass, as the gem's `self.class.const_get` does: a
+/// subclass's own constant of that name answers it there.
+#[test]
+fn an_inherited_string_slot_reads_the_subclass_constant() {
+    let Some(app) = app() else { return };
+    let run = app
+        .write("app/components/label_component.rb", LABEL)
+        .write(
+            "app/components/frame_component.rb",
+            "class FrameComponent < ViewComponent::Base\n  renders_one :label, \"LabelComponent\"\n\n  def call\n    label.to_s\n  end\nend\n",
+        )
+        .write(
+            "app/components/fancy_frame_component.rb",
+            "class FancyFrameComponent < FrameComponent\n  class LabelComponent < ViewComponent::Base\n    def initialize(text:)\n      @text = text\n    end\n\n    def call\n      content_tag(:em, @text)\n    end\n  end\nend\n",
+        )
+        .run_ruby(
+            "view = ActionView::Base.new\nputs FrameComponent.new.render_in(view) { |c| c.with_label(text: \"p\"); nil }\nputs FancyFrameComponent.new.render_in(view) { |c| c.with_label(text: \"c\"); nil }\n",
+        );
+    let unknown: Vec<_> = run.errors.iter().filter(|e| !KNOWN_GAPS.iter().any(|gap| e.contains(gap))).collect();
+    assert!(unknown.is_empty(), "{unknown:#?}");
+    assert!(run.program_succeeded(), "{}\n{}", run.stdout, run.stderr);
+    assert_eq!(run.stdout.trim(), "<b>p</b>\n<em>c</em>");
+}
