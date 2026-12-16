@@ -135,3 +135,33 @@ fn an_inherited_string_slot_reads_the_subclass_constant() {
     assert!(run.program_succeeded(), "{}\n{}", run.stdout, run.stderr);
     assert_eq!(run.stdout.trim(), "<b>p</b>\n<em>c</em>");
 }
+
+/// A compact declaration (`class M::BoxComponent`) opens `M::BoxComponent` alone: a bare constant there is read in it,
+/// its ancestors and the top level, not in `M`. A qualified name reads each segment after the first through the
+/// ancestors of the class before it (`ChildComponent::Tag` is `ParentComponent::Tag`).
+#[test]
+fn a_slot_class_reads_the_namespaces_its_declaration_opens() {
+    let Some(app) = app() else { return };
+    let run = app
+        .write("app/components/label_component.rb", LABEL)
+        .write(
+            "app/components/m/label_component.rb",
+            "module M\n  class LabelComponent < ViewComponent::Base\n    def initialize(text:)\n      @text = text\n    end\n\n    def call\n      content_tag(:em, @text)\n    end\n  end\nend\n",
+        )
+        .write(
+            "app/components/parent_component.rb",
+            "class ParentComponent < ViewComponent::Base\n  class Tag < ViewComponent::Base\n    def initialize(text:)\n      @text = text\n    end\n\n    def call\n      content_tag(:s, @text)\n    end\n  end\nend\n",
+        )
+        .write("app/components/child_component.rb", "class ChildComponent < ParentComponent\nend\n")
+        .write(
+            "app/components/m/box_component.rb",
+            "class M::BoxComponent < ViewComponent::Base\n  renders_one :label, LabelComponent\n  renders_one :tag, ChildComponent::Tag\n\n  def call\n    safe_join([label, tag], \"|\")\n  end\nend\n",
+        )
+        .run_ruby(
+            "view = ActionView::Base.new\nputs M::BoxComponent.new.render_in(view) { |c| c.with_label(text: \"t\"); c.with_tag(text: \"g\"); nil }\n",
+        );
+    let unknown: Vec<_> = run.errors.iter().filter(|e| !KNOWN_GAPS.iter().any(|gap| e.contains(gap))).collect();
+    assert!(unknown.is_empty(), "{unknown:#?}");
+    assert!(run.program_succeeded(), "{}\n{}", run.stdout, run.stderr);
+    assert_eq!(run.stdout.trim(), "<b>t</b>|<s>g</s>");
+}

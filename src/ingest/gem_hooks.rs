@@ -1513,8 +1513,8 @@ fn unsupported_component_macro(call: &ruby_prism::CallNode<'_>) -> Option<&'stat
 fn view_component_slots<V: crate::vfs::Vfs + ?Sized>(app: &mut App, vfs: &V, path: &str, class: &crate::ident::ClassId) {
     let Ok(text) = vfs.read_to_string(std::path::Path::new(path)) else { return };
     let parsed = ruby_prism::parse(text.as_bytes());
-    let mut calls: Vec<(String, bool, Expr, Option<String>, Option<(String, bool)>)> = Vec::new();
-    fn find<'pr>(node: &ruby_prism::Node<'pr>, class: &str, scope: &mut Vec<String>, file: &str, file_id: crate::span::FileId, out: &mut Vec<(String, bool, Expr, Option<String>, Option<(String, bool)>)>) {
+    let mut calls: Vec<(String, bool, Expr, Option<String>, Option<(String, bool, Vec<String>)>)> = Vec::new();
+    fn find<'pr>(node: &ruby_prism::Node<'pr>, class: &str, scope: &mut Vec<String>, file: &str, file_id: crate::span::FileId, out: &mut Vec<(String, bool, Expr, Option<String>, Option<(String, bool, Vec<String>)>)>) {
         let (path, body) = if let Some(c) = node.as_class_node() {
             (String::from_utf8_lossy(c.constant_path().location().as_slice()).into_owned(), c.body())
         } else if let Some(m) = node.as_module_node() {
@@ -1593,10 +1593,13 @@ fn view_component_slots<V: crate::vfs::Vfs + ?Sized>(app: &mut App, vfs: &V, pat
                     {
                         arg = inner;
                     }
+                    // The namespaces the constant is read in, innermost first, as the declarations nest
+                    // (`class M::Box` opens `M::Box` alone; `module M; class Box` opens both)
+                    let lexical: Vec<String> = (1..=scope.len()).rev().map(|i| scope[..i].join("::")).collect();
                     if arg.as_constant_read_node().is_some() || arg.as_constant_path_node().is_some() {
-                        Some((String::from_utf8_lossy(arg.location().as_slice()).into_owned(), false))
+                        Some((String::from_utf8_lossy(arg.location().as_slice()).into_owned(), false, lexical))
                     } else {
-                        arg.as_string_node().map(|s| (String::from_utf8_lossy(s.unescaped()).into_owned(), true))
+                        arg.as_string_node().map(|s| (String::from_utf8_lossy(s.unescaped()).into_owned(), true, lexical))
                     }
                 });
                 if let Some(expr) = replayed {
@@ -1662,8 +1665,8 @@ fn view_component_slots<V: crate::vfs::Vfs + ?Sized>(app: &mut App, vfs: &V, pat
         .filter_map(|m| m.name.as_str().strip_prefix("__vc_build_").map(str::to_string))
         .collect();
     for (name, _, _, _, class_named) in &calls {
-        let Some((named, by_string)) = class_named else { continue };
-        let Some(resolved) = resolve_component_class(app, class, named, *by_string) else {
+        let Some((named, by_string, lexical)) = class_named else { continue };
+        let Some(resolved) = resolve_component_class(app, class, named, *by_string, lexical) else {
             if let Some((_, _, call, _, _)) = calls.iter().find(|(n, ..)| n == name) {
                 super::prism::push(crate::diagnostic::Diagnostic::unsupported(
                     call.span,
@@ -1747,78 +1750,88 @@ fn view_component_slots<V: crate::vfs::Vfs + ?Sized>(app: &mut App, vfs: &V, pat
     }
 }
 
-/// The class a slot's callable names, as Ruby looks it up: a constant written in `class`'s body through its lexical
-/// namespaces, then `class`'s ancestors, then the top level; a String as the gem's `self.class.const_get` does, through
-/// `class` and its ancestors, then the top level; a name with a leading `::` at the top level alone. A constant that
-/// holds a class (`ALIAS = LabelComponent`) is the class it holds. None where it names no class of the program's (a
-/// callable constant holding a lambda), which is reported.
-fn resolve_component_class(app: &App, class: &crate::ident::ClassId, named: &str, by_string: bool) -> Option<String> {
+/// The class a slot's callable names, as Ruby looks it up: a constant written in `class`'s body through the namespaces
+/// its declaration opens (`lexical`, innermost first), then `class`'s ancestors, then the top level; a String as the
+/// gem's `self.class.const_get` does, through `class` and its ancestors, then the top level; a name with a leading `::`
+/// at the top level alone. A qualified name resolves segment by segment, each after the first through the ancestors
+/// of the class the one before names. A constant that holds a class (`ALIAS = LabelComponent`) is the class it holds.
+/// None where it names no class of the program's (a callable constant holding a lambda), which is reported.
+fn resolve_component_class(app: &App, class: &crate::ident::ClassId, named: &str, by_string: bool, lexical: &[String]) -> Option<String> {
     let absolute = named.starts_with("::");
     let named = named.trim_start_matches("::");
-    if named.is_empty() || !named.split("::").all(|seg| seg.chars().next().is_some_and(|ch| ch.is_ascii_uppercase()) && seg.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_')) {
+    let segs: Vec<&str> = named.split("::").collect();
+    if named.is_empty() || !segs.iter().all(|seg| seg.chars().next().is_some_and(|ch| ch.is_ascii_uppercase()) && seg.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_')) {
         return None;
     }
     let mut owners: Vec<String> = Vec::new();
     if !absolute {
         if !by_string {
-            let segs: Vec<&str> = class.0.as_str().split("::").collect();
-            for i in (1..=segs.len()).rev() {
-                owners.push(segs[..i].join("::"));
-            }
+            owners.extend(lexical.iter().cloned());
         }
-        let mut current = Some(class.clone());
-        for _ in 0..32 {
-            let Some(name) = current else { break };
-            if !owners.contains(&name.0.as_str().to_string()) {
-                owners.push(name.0.as_str().to_string());
+        for ancestor in component_ancestors(app, class.0.as_str()) {
+            if !owners.contains(&ancestor) {
+                owners.push(ancestor);
             }
-            current = app.library_classes.iter().find(|c| c.name == name).and_then(|c| c.parent.clone());
         }
     }
     owners.push(String::new());
-    owners.iter().map(|o| if o.is_empty() { named.to_string() } else { format!("{o}::{named}") }).find_map(|full| class_or_alias(app, &full, 4))
-}
-
-/// Whether `full` or a class it inherits, below `ViewComponent::Base`, defines its own `initialize`.
-fn initialize_below_component_base(app: &App, full: &str) -> bool {
-    let mut current = Some(crate::ident::ClassId(crate::Symbol::from(full)));
-    for _ in 0..32 {
-        let Some(name) = current else { return false };
-        if name.0.as_str() == "ViewComponent::Base" {
-            return false;
-        }
-        let Some(lc) = app.library_classes.iter().find(|c| c.name == name) else { return false };
-        if lc.methods.iter().any(|m| m.name.as_str() == "initialize" && m.receiver == crate::dialect::MethodReceiver::Instance) {
-            return true;
-        }
-        current = lc.parent.clone();
+    let mut current = owners.iter().find_map(|o| constant_named(app, o, segs[0], 4))?;
+    for seg in &segs[1..] {
+        current = component_ancestors(app, &current).iter().find_map(|a| constant_named(app, a, seg, 4))?;
     }
-    false
+    app.library_classes.iter().any(|c| c.name.0.as_str() == current && !c.is_module).then(|| format!("::{current}"))
 }
 
-/// `full` as a class of the program's (`::Ui::Link`), or as a constant holding one, followed `depth` hops.
-fn class_or_alias(app: &App, full: &str, depth: u32) -> Option<String> {
-    if app.library_classes.iter().any(|c| c.name.0.as_str() == full && !c.is_module) {
-        return Some(format!("::{full}"));
+/// `name` and the classes it inherits, nearest first: each superclass read off whichever declaration of the class
+/// names one (a reopening may name none).
+fn component_ancestors(app: &App, name: &str) -> Vec<String> {
+    let mut out = vec![name.to_string()];
+    let mut current = name.to_string();
+    for _ in 0..32 {
+        let Some(parent) = app.library_classes.iter().filter(|c| c.name.0.as_str() == current).find_map(|c| c.parent.clone()) else { break };
+        current = parent.0.as_str().to_string();
+        out.push(current.clone());
+    }
+    out
+}
+
+/// The class or module `seg` names in `owner` (the top level for ""), or the one a constant there holds, followed
+/// `depth` hops: its full name.
+fn constant_named(app: &App, owner: &str, seg: &str, depth: u32) -> Option<String> {
+    let full = if owner.is_empty() { seg.to_string() } else { format!("{owner}::{seg}") };
+    // (a namespace only `class Ui::Strip` opens is a module too, with no declaration of its own)
+    let nested = format!("{full}::");
+    if app.library_classes.iter().any(|c| c.name.0.as_str() == full || c.name.0.as_str().starts_with(&nested)) {
+        return Some(full);
     }
     if depth == 0 {
         return None;
     }
-    let (owner, leaf) = full.rsplit_once("::").map_or(("", full), |(o, l)| (o, l));
-    let value = app
-        .library_classes
-        .iter()
-        .filter(|c| c.name.0.as_str() == owner)
-        .flat_map(|c| c.constants.iter())
-        .find(|(n, _)| n.as_str() == leaf)
-        .map(|(_, v)| v)?;
+    let value = app.library_classes.iter().filter(|c| c.name.0.as_str() == owner).flat_map(|c| c.constants.iter()).find(|(n, _)| n.as_str() == seg).map(|(_, v)| v)?;
     let ExprNode::Const { path } = &*value.node else { return None };
-    // (a leading empty segment is `::X`, read at the top level alone)
+    // (a leading empty segment is `::X`, read at the top level alone; else where the constant is written)
     let absolute = path.first().is_some_and(|p| p.as_str().is_empty());
-    let target = path.iter().map(|p| p.as_str()).filter(|p| !p.is_empty()).collect::<Vec<_>>().join("::");
-    // (the alias's value is read where the alias is written: its owner's namespaces, then the top level)
-    let segs: Vec<&str> = if absolute { Vec::new() } else { owner.split("::").filter(|s| !s.is_empty()).collect() };
-    (0..=segs.len()).rev().map(|i| if i == 0 { target.clone() } else { format!("{}::{target}", segs[..i].join("::")) }).find_map(|f| class_or_alias(app, &f, depth - 1))
+    let parts: Vec<&str> = path.iter().map(|p| p.as_str()).filter(|p| !p.is_empty()).collect();
+    let first = parts.first()?;
+    let owner_segs: Vec<&str> = if absolute { Vec::new() } else { owner.split("::").filter(|s| !s.is_empty()).collect() };
+    let mut current = (0..=owner_segs.len()).rev().map(|i| owner_segs[..i].join("::")).find_map(|o| constant_named(app, &o, first, depth - 1))?;
+    for part in &parts[1..] {
+        current = component_ancestors(app, &current).iter().find_map(|a| constant_named(app, a, part, depth - 1))?;
+    }
+    Some(current)
+}
+
+/// Whether `full` or a class it inherits, below `ViewComponent::Base`, defines its own `initialize`.
+fn initialize_below_component_base(app: &App, full: &str) -> bool {
+    for name in component_ancestors(app, full) {
+        if name == "ViewComponent::Base" {
+            return false;
+        }
+        if app.library_classes.iter().filter(|c| c.name.0.as_str() == name).flat_map(|c| c.methods.iter()).any(|m| m.name.as_str() == "initialize" && m.receiver == crate::dialect::MethodReceiver::Instance) {
+            return true;
+        }
+    }
+    false
 }
 
 /// Whether `class` is a ViewComponent: `ViewComponent::Base` among its superclasses.
