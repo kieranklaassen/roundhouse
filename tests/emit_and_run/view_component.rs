@@ -53,3 +53,35 @@ fn design_system_components_render_as_rails_renders_them_on_ruby() {
     assert!(run.program_succeeded(), "{}\n{}", run.stdout, run.stderr);
     assert_eq!(run.stdout, super::view_component_gem::UI_EXPECTED);
 }
+
+const LABEL: &str = "class LabelComponent < ViewComponent::Base\n  def initialize(text:)\n    @text = text\n  end\n\n  def call\n    content_tag(:b, @text)\n  end\nend\n";
+
+/// A slot's class named by a String is built by the component's own `__vc_slot_component_new`, as the gem's
+/// `const_get` of the name builds it, and renders as Rails renders it.
+#[test]
+fn a_slot_class_named_by_a_string_renders_on_ruby() {
+    let Some(app) = app() else { return };
+    let run = app
+        .write("app/components/label_component.rb", LABEL)
+        .write(
+            "app/components/box_component.rb",
+            "class BoxComponent < ViewComponent::Base\n  renders_one :label, \"LabelComponent\"\n  renders_many :marks, LabelComponent\n\n  def call\n    safe_join([label, *marks], \"|\")\n  end\nend\n",
+        )
+        .run_ruby(
+            "view = ActionView::Base.new\nputs BoxComponent.new.render_in(view) { |c| c.with_label(text: \"hi\"); c.with_mark(text: \"a\"); c.with_mark(text: \"b\"); nil }\n",
+        );
+    let unknown: Vec<_> = run.errors.iter().filter(|e| !KNOWN_GAPS.iter().any(|gap| e.contains(gap))).collect();
+    assert!(unknown.is_empty(), "{unknown:#?}");
+    assert!(run.program_succeeded(), "{}\n{}", run.stdout, run.stderr);
+    assert_eq!(run.stdout.trim(), "<b>hi</b>|<b>a</b>|<b>b</b>");
+}
+
+/// A slot's class callable that names no class of the program's has no `new` to write: reported, not left to raise.
+#[test]
+fn a_slot_class_naming_no_class_is_reported() {
+    let Some(app) = app() else { return };
+    let (_, errors) = app
+        .write("app/components/box_component.rb", "class BoxComponent < ViewComponent::Base\n  renders_one :label, \"NoSuchComponent\"\nend\n")
+        .emit(roundhouse::project::BuildTarget::Ruby);
+    assert!(errors.iter().any(|e| e.contains("names no class of the program's")), "{errors:#?}");
+}

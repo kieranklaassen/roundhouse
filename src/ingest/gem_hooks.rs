@@ -1294,7 +1294,7 @@ pub(super) fn view_component_templates<V: crate::vfs::Vfs + ?Sized>(app: &mut Ap
 
 fn compile_components<V: crate::vfs::Vfs + ?Sized>(app: &mut App, vfs: &V) {
     let indexed = app.sources.len();
-    let hook = "module ViewComponent\n  class Compiler\n    def compile(raise_errors: false, force: false)\n      return if compiled? && !force\n      return if @component == ViewComponent::Base\n      @component.validate_initialization_parameters! if raise_errors\n      @component.register_default_slots\n      @component.build_i18n_backend\n      CompileCache.register(@component)\n    end\n  end\n\n  class Base\n    def render_template_for(variant = nil, format = nil)\n      call\n    end\n\n    def self.inherited(child)\n      compile\n      location = caller_locations(1, 10).to_a.reject { |l| l.base_label == \"inherited\" }.first\n      child.identifier = location.nil? ? nil : location.path\n      if defined?(Rails) && Rails.application && !child.identifier.nil?\n        child.virtual_path = child.identifier.gsub(/(.*#{Regexp.quote(ViewComponent::Base.config.view_component_path)})|(\\.rb)/, \"\")\n      end\n      child.with_collection_parameter provided_collection_parameter\n      child.registered_slots = registered_slots.clone\n      super\n    end\n\n    def self.renders_one(slot_name, callable = nil)\n      validate_singular_slot_name(slot_name)\n      validate_plural_slot_name(ActiveSupport::Inflector.pluralize(slot_name).to_sym)\n      register_slot(slot_name, collection: false, callable: callable)\n    end\n\n    def self.renders_many(slot_name, callable = nil)\n      validate_plural_slot_name(slot_name)\n      validate_singular_slot_name(ActiveSupport::Inflector.singularize(slot_name).to_sym)\n      register_slot(slot_name, collection: true, callable: callable)\n    end\n\n    def self.define_slot(slot_name, collection:, callable:)\n      slot = {collection: collection}\n      return slot unless callable\n      if callable.is_a?(Module) && callable.method_defined?(:render_in)\n        slot[:renderable] = callable\n      elsif callable.is_a?(String)\n        slot[:renderable_class_name] = callable\n      elsif callable.respond_to?(:call)\n        slot[:renderable_function] = slot_name\n      else\n        raise(InvalidSlotDefinitionError)\n      end\n      slot\n    end\n\n    def self.register_polymorphic_slot(slot_name, types, collection:)\n      raise NotImplementedError, \"roundhouse: polymorphic slots are not supported\"\n    end\n\n    def self.use_helper(helper_method, from: nil, prefix: false)\n      raise NotImplementedError, \"roundhouse: use_helpers is not supported\"\n    end\n\n    def __vc_call_slot_function(slot_name, *args, **kwargs, &block)\n      raise(InvalidSlotDefinitionError)\n    end\n\n    def self.build_i18n_backend\n      nil\n    end\n\n    def self.translate(key = nil, **options)\n      raise NotImplementedError, \"roundhouse: component translations are not supported\"\n    end\n\n    def self.t(key = nil, **options)\n      raise NotImplementedError, \"roundhouse: component translations are not supported\"\n    end\n  end\n\n  module Translatable\n    def translate(key = nil, **options)\n      raise NotImplementedError, \"roundhouse: component translations are not supported\"\n    end\n\n    def t(key = nil, **options)\n      raise NotImplementedError, \"roundhouse: component translations are not supported\"\n    end\n  end\n\n  module Slotable\n    def set_slot(slot_name, slot_definition = nil, *args, **kwargs, &block)\n      slot_definition ||= self.class.registered_slots[slot_name]\n      slot = Slot.new(self)\n      slot.__vc_content_block = block if block\n      if slot_definition[:renderable]\n        slot.__vc_component_instance = slot_definition[:renderable].new(*args, **kwargs)\n      elsif slot_definition[:renderable_class_name]\n        slot.__vc_component_instance = self.class.const_get(slot_definition[:renderable_class_name]).new(*args, **kwargs)\n      elsif slot_definition[:renderable_function]\n        renderable_value =\n          if block\n            __vc_call_slot_function(slot_definition[:renderable_function], *args, **kwargs) do |*rargs|\n              view_context.capture(*rargs, &block)\n            end\n          else\n            __vc_call_slot_function(slot_definition[:renderable_function], *args, **kwargs)\n          end\n        if renderable_value.respond_to?(:render_in)\n          slot.__vc_component_instance = renderable_value\n        else\n          slot.__vc_content = renderable_value\n        end\n      end\n      @__vc_set_slots ||= {}\n      if slot_definition[:collection]\n        @__vc_set_slots[slot_name] ||= []\n        @__vc_set_slots[slot_name].push(slot)\n      else\n        @__vc_set_slots[slot_name] = slot\n      end\n      slot\n    end\n  end\n\n  class Slot\n    def to_s\n      return @content if defined?(@content)\n      view_context = @parent.send(:view_context)\n      if defined?(@__vc_content_block) && defined?(@__vc_content_set_by_with_content)\n        raise DuplicateSlotContentError.new(self.class.name)\n      end\n      @content =\n        if __vc_component_instance?\n          @__vc_component_instance.__vc_original_view_context = @parent.__vc_original_view_context\n          if defined?(@__vc_content_block)\n            @__vc_component_instance.render_in(view_context) do |*args|\n              @__vc_content_block.call(*args)\n            end\n          else\n            @__vc_component_instance.render_in(view_context)\n          end\n        elsif defined?(@__vc_content)\n          @__vc_content\n        elsif defined?(@__vc_content_block)\n          view_context.capture(&@__vc_content_block)\n        elsif defined?(@__vc_content_set_by_with_content)\n          @__vc_content_set_by_with_content\n        end\n      @content = @content.to_s\n    end\n  end\nend\n";
+    let hook = "module ViewComponent\n  class Compiler\n    def compile(raise_errors: false, force: false)\n      return if compiled? && !force\n      return if @component == ViewComponent::Base\n      @component.validate_initialization_parameters! if raise_errors\n      @component.register_default_slots\n      @component.build_i18n_backend\n      CompileCache.register(@component)\n    end\n  end\n\n  class Base\n    def render_template_for(variant = nil, format = nil)\n      call\n    end\n\n    def self.inherited(child)\n      compile\n      location = caller_locations(1, 10).to_a.reject { |l| l.base_label == \"inherited\" }.first\n      child.identifier = location.nil? ? nil : location.path\n      if defined?(Rails) && Rails.application && !child.identifier.nil?\n        child.virtual_path = child.identifier.gsub(/(.*#{Regexp.quote(ViewComponent::Base.config.view_component_path)})|(\\.rb)/, \"\")\n      end\n      child.with_collection_parameter provided_collection_parameter\n      child.registered_slots = registered_slots.clone\n      super\n    end\n\n    def self.renders_one(slot_name, callable = nil)\n      validate_singular_slot_name(slot_name)\n      validate_plural_slot_name(ActiveSupport::Inflector.pluralize(slot_name).to_sym)\n      register_slot(slot_name, collection: false, callable: callable)\n    end\n\n    def self.renders_many(slot_name, callable = nil)\n      validate_plural_slot_name(slot_name)\n      validate_singular_slot_name(ActiveSupport::Inflector.singularize(slot_name).to_sym)\n      register_slot(slot_name, collection: true, callable: callable)\n    end\n\n    def self.define_slot(slot_name, collection:, callable:)\n      slot = {collection: collection}\n      return slot unless callable\n      if callable.is_a?(Module) && callable.method_defined?(:render_in)\n        slot[:renderable] = callable\n      elsif callable.is_a?(String)\n        slot[:renderable_class_name] = callable\n      elsif callable.respond_to?(:call)\n        slot[:renderable_function] = slot_name\n      else\n        raise(InvalidSlotDefinitionError)\n      end\n      slot\n    end\n\n    def self.register_polymorphic_slot(slot_name, types, collection:)\n      raise NotImplementedError, \"roundhouse: polymorphic slots are not supported\"\n    end\n\n    def self.use_helper(helper_method, from: nil, prefix: false)\n      raise NotImplementedError, \"roundhouse: use_helpers is not supported\"\n    end\n\n    def __vc_call_slot_function(slot_name, *args, **kwargs, &block)\n      raise(InvalidSlotDefinitionError)\n    end\n\n    def __vc_slot_component_new(slot_name, *args, **kwargs)\n      raise(InvalidSlotDefinitionError)\n    end\n\n    def self.build_i18n_backend\n      nil\n    end\n\n    def self.translate(key = nil, **options)\n      raise NotImplementedError, \"roundhouse: component translations are not supported\"\n    end\n\n    def self.t(key = nil, **options)\n      raise NotImplementedError, \"roundhouse: component translations are not supported\"\n    end\n  end\n\n  module Translatable\n    def translate(key = nil, **options)\n      raise NotImplementedError, \"roundhouse: component translations are not supported\"\n    end\n\n    def t(key = nil, **options)\n      raise NotImplementedError, \"roundhouse: component translations are not supported\"\n    end\n  end\n\n  module Slotable\n    def set_slot(slot_name, slot_definition = nil, *args, **kwargs, &block)\n      slot_definition ||= self.class.registered_slots[slot_name]\n      slot = Slot.new(self)\n      slot.__vc_content_block = block if block\n      if slot_definition[:renderable]\n        slot.__vc_component_instance = __vc_slot_component_new(slot_name, *args, **kwargs)\n      elsif slot_definition[:renderable_class_name]\n        slot.__vc_component_instance = __vc_slot_component_new(slot_name, *args, **kwargs)\n      elsif slot_definition[:renderable_function]\n        renderable_value =\n          if block\n            __vc_call_slot_function(slot_definition[:renderable_function], *args, **kwargs) do |*rargs|\n              view_context.capture(*rargs, &block)\n            end\n          else\n            __vc_call_slot_function(slot_definition[:renderable_function], *args, **kwargs)\n          end\n        if renderable_value.respond_to?(:render_in)\n          slot.__vc_component_instance = renderable_value\n        else\n          slot.__vc_content = renderable_value\n        end\n      end\n      @__vc_set_slots ||= {}\n      if slot_definition[:collection]\n        @__vc_set_slots[slot_name] ||= []\n        @__vc_set_slots[slot_name].push(slot)\n      else\n        @__vc_set_slots[slot_name] = slot\n      end\n      slot\n    end\n  end\n\n  class Slot\n    def to_s\n      return @content if defined?(@content)\n      view_context = @parent.send(:view_context)\n      if defined?(@__vc_content_block) && defined?(@__vc_content_set_by_with_content)\n        raise DuplicateSlotContentError.new(self.class.name)\n      end\n      @content =\n        if __vc_component_instance?\n          @__vc_component_instance.__vc_original_view_context = @parent.__vc_original_view_context\n          if defined?(@__vc_content_block)\n            @__vc_component_instance.render_in(view_context) do |*args|\n              @__vc_content_block.call(*args)\n            end\n          else\n            @__vc_component_instance.render_in(view_context)\n          end\n        elsif defined?(@__vc_content)\n          @__vc_content\n        elsif defined?(@__vc_content_block)\n          view_context.capture(&@__vc_content_block)\n        elsif defined?(@__vc_content_set_by_with_content)\n          @__vc_content_set_by_with_content\n        end\n      @content = @content.to_s\n    end\n  end\nend\n";
     if let Ok(replacements) = super::library_class::ingest_library_classes(hook.as_bytes(), VIEW_COMPONENT_HOOK) {
         for replacement in replacements {
             // Every part of the class drops the gem's own definition (a reopening holds one too), and the first takes
@@ -1513,8 +1513,8 @@ fn unsupported_component_macro(call: &ruby_prism::CallNode<'_>) -> Option<&'stat
 fn view_component_slots<V: crate::vfs::Vfs + ?Sized>(app: &mut App, vfs: &V, path: &str, class: &crate::ident::ClassId) {
     let Ok(text) = vfs.read_to_string(std::path::Path::new(path)) else { return };
     let parsed = ruby_prism::parse(text.as_bytes());
-    let mut calls: Vec<(String, bool, Expr, Option<String>)> = Vec::new();
-    fn find<'pr>(node: &ruby_prism::Node<'pr>, class: &str, scope: &mut Vec<String>, file: &str, file_id: crate::span::FileId, out: &mut Vec<(String, bool, Expr, Option<String>)>) {
+    let mut calls: Vec<(String, bool, Expr, Option<String>, Option<String>)> = Vec::new();
+    fn find<'pr>(node: &ruby_prism::Node<'pr>, class: &str, scope: &mut Vec<String>, file: &str, file_id: crate::span::FileId, out: &mut Vec<(String, bool, Expr, Option<String>, Option<String>)>) {
         let (path, body) = if let Some(c) = node.as_class_node() {
             (String::from_utf8_lossy(c.constant_path().location().as_slice()).into_owned(), c.body())
         } else if let Some(m) = node.as_module_node() {
@@ -1582,8 +1582,16 @@ fn view_component_slots<V: crate::vfs::Vfs + ?Sized>(app: &mut App, vfs: &V, pat
                         e
                     })
                 };
+                // A class callable (`Ui::Link`) or its name (`"Ui::Link"`), as written: the class the slot `new`s.
+                let class_named = call.arguments().and_then(|a| a.arguments().iter().nth(1)).and_then(|arg| {
+                    if arg.as_constant_read_node().is_some() || arg.as_constant_path_node().is_some() {
+                        Some(String::from_utf8_lossy(arg.location().as_slice()).into_owned())
+                    } else {
+                        arg.as_string_node().map(|s| String::from_utf8_lossy(s.unescaped()).into_owned())
+                    }
+                });
                 if let Some(expr) = replayed {
-                    out.push((name, macro_name.as_ref() as &str == "renders_many", expr, lambda));
+                    out.push((name, macro_name.as_ref() as &str == "renders_many", expr, lambda, class_named));
                 }
             } else {
                 find(&child, class, scope, file, file_id, out);
@@ -1598,7 +1606,7 @@ fn view_component_slots<V: crate::vfs::Vfs + ?Sized>(app: &mut App, vfs: &V, pat
         return;
     }
     let mut source = format!("class {}\n", class.0.as_str());
-    for (name, many, _, lambda) in &calls {
+    for (name, many, _, lambda, _) in &calls {
         if let Some(method) = lambda {
             source.push_str(method);
         }
@@ -1622,7 +1630,7 @@ fn view_component_slots<V: crate::vfs::Vfs + ?Sized>(app: &mut App, vfs: &V, pat
         .flat_map(|c| c.methods.iter())
         .filter_map(|m| m.name.as_str().strip_prefix("_call_").map(str::to_string))
         .collect();
-    for (name, ..) in calls.iter().filter(|(_, _, _, lambda)| lambda.is_some()) {
+    for (name, ..) in calls.iter().filter(|(_, _, _, lambda, _)| lambda.is_some()) {
         if !lambdas.contains(name) {
             lambdas.push(name.clone());
         }
@@ -1631,6 +1639,41 @@ fn view_component_slots<V: crate::vfs::Vfs + ?Sized>(app: &mut App, vfs: &V, pat
         source.push_str("  def __vc_call_slot_function(slot_name, *args, **kwargs, &block)\n    case slot_name\n");
         for name in lambdas {
             source.push_str(&format!("    when :{name}\n      _call_{name}(*args, **kwargs, &block)\n"));
+        }
+        source.push_str("    else\n      super\n    end\n  end\n");
+    }
+    // Not `slot_definition[:renderable].new` / `const_get(slot_definition[:renderable_class_name]).new`: a class read
+    // out of the slot table, or a name looked up as it runs, is any class to an analysis, and every class's `new` was
+    // an arm of the slot's component instance.
+    let mut built: Vec<String> = app
+        .library_classes
+        .iter()
+        .filter(|c| &c.name == class)
+        .flat_map(|c| c.methods.iter())
+        .filter_map(|m| m.name.as_str().strip_prefix("__vc_build_").map(str::to_string))
+        .collect();
+    for (name, _, _, _, class_named) in &calls {
+        let Some(named) = class_named else { continue };
+        let Some(resolved) = resolve_component_class(app, class, named) else {
+            if let Some((_, _, call, _, _)) = calls.iter().find(|(n, ..)| n == name) {
+                super::prism::push(crate::diagnostic::Diagnostic::unsupported(
+                    call.span,
+                    None,
+                    "view_component",
+                    "a slot's class callable names no class of the program's, which its `new` is written against",
+                ));
+            }
+            continue;
+        };
+        source.push_str(&format!("  def __vc_build_{name}(*args, **kwargs)\n    {resolved}.new(*args, **kwargs)\n  end\n\n"));
+        if !built.contains(name) {
+            built.push(name.clone());
+        }
+    }
+    if !built.is_empty() {
+        source.push_str("  def __vc_slot_component_new(slot_name, *args, **kwargs)\n    case slot_name\n");
+        for name in built {
+            source.push_str(&format!("    when :{name}\n      __vc_build_{name}(*args, **kwargs)\n"));
         }
         source.push_str("    else\n      super\n    end\n  end\n");
     }
@@ -1643,7 +1686,7 @@ fn view_component_slots<V: crate::vfs::Vfs + ?Sized>(app: &mut App, vfs: &V, pat
     let Some(lc) = app.library_classes.iter_mut().find(|c| &c.name == class) else { return };
     // Placed just ahead of the first `renders_*` call: the call, replayed where it stands, registers a lambda slot
     // through its `_call_<name>`, which has to exist by then, as the gem's `define_method` made it.
-    let first = calls.iter().map(|(_, _, call, _)| call.span).min_by_key(|span| span.start);
+    let first = calls.iter().map(|(_, _, call, _, _)| call.span).min_by_key(|span| span.start);
     for generated in classes {
         for mut method in generated.methods {
             synthetic_constants(&mut method.body);
@@ -1651,8 +1694,8 @@ fn view_component_slots<V: crate::vfs::Vfs + ?Sized>(app: &mut App, vfs: &V, pat
                 method.name_span = crate::span::Span { file: first.file, start: first.start.saturating_sub(1), end: first.start.saturating_sub(1) };
             }
             // Not the first file's dispatcher alone: a reopening's lambda slots join it (rebuilt below).
-            if method.name.as_str() == "__vc_call_slot_function" {
-                lc.methods.retain(|m| m.name.as_str() != "__vc_call_slot_function");
+            if matches!(method.name.as_str(), "__vc_call_slot_function" | "__vc_slot_component_new") {
+                lc.methods.retain(|m| m.name != method.name);
             }
             if !lc.methods.iter().any(|m| m.name == method.name && m.receiver == method.receiver) {
                 lc.methods.push(method);
@@ -1666,7 +1709,7 @@ fn view_component_slots<V: crate::vfs::Vfs + ?Sized>(app: &mut App, vfs: &V, pat
             lc.unknown_calls.push(call);
         }
     }
-    for (_, _, mut call, lambda) in calls {
+    for (_, _, mut call, lambda, _) in calls {
         call.decisions |= crate::expr::REPLAYED_CLASS_BODY;
         let written = |e: &Expr| matches!(&*e.node, ExprNode::Send { method, .. } if matches!(method.as_str(), "renders_one" | "renders_many"));
         // Not the first copy alone: the class body and the macro expansion each keep the call, and an unmarked one is reported dropped.
@@ -1682,6 +1725,19 @@ fn view_component_slots<V: crate::vfs::Vfs + ?Sized>(app: &mut App, vfs: &V, pat
             lc.unknown_calls.push(call);
         }
     }
+}
+
+/// The class a slot's callable names, as Ruby resolves the constant in `class`'s body: the innermost of `class`'s
+/// namespaces that holds it, then the top level. None where it names no class of the program's (a callable constant
+/// holding a lambda), which keeps the gem's own lookup.
+fn resolve_component_class(app: &App, class: &crate::ident::ClassId, named: &str) -> Option<String> {
+    let named = named.trim_start_matches("::");
+    if named.is_empty() || !named.split("::").all(|seg| seg.chars().next().is_some_and(|ch| ch.is_ascii_uppercase()) && seg.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_')) {
+        return None;
+    }
+    let defined = |full: &str| app.library_classes.iter().any(|c| c.name.0.as_str() == full && !c.is_module);
+    let segs: Vec<&str> = class.0.as_str().split("::").collect();
+    (0..=segs.len()).rev().map(|i| if i == 0 { named.to_string() } else { format!("{}::{named}", segs[..i].join("::")) }).find(|full| defined(full)).map(|full| format!("::{full}"))
 }
 
 /// Whether `class` is a ViewComponent: `ViewComponent::Base` among its superclasses.
