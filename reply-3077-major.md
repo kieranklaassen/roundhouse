@@ -1,0 +1,3 @@
+Taken, with thanks for leaving it open: #NEW.
+
+You are both right that it is older than #3077. `classify` grounded a record through `own_empty`, so the `empty?` a model declares for itself answered its blankness: `article.blank?` became `article.empty?`, true for a record that is there, and `find_by`'s became `article.nil? || article.empty?`. 8.1.4 answers `false`, `present? == true`. A record never grounds through that route now; only a `blank?` or `present?` the model declares or inherits is dispatched to, which `declared_above` and `chain_declares` already decide. The emitted case is in `relation_finds_in_a_block`.
